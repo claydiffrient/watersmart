@@ -128,7 +128,7 @@ class WaterSmartUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     "state": total,
                     "attrs": {},
                 }
-        except Exception:
+        except Exception:  # noqa: BLE001
             _LOGGER.warning("Failed to import statistics", exc_info=True)
 
         return result
@@ -160,7 +160,12 @@ class WaterSmartUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):
         # Find the last imported record so we only push new data.
         last_stats = await recorder_instance.async_add_executor_job(
             functools.partial(
-                get_last_statistics, self.hass, 1, statistic_id, convert_units=False, types={"sum"}
+                get_last_statistics,
+                self.hass,
+                1,
+                statistic_id,
+                convert_units=False,
+                types={"sum"},
             )
         )
 
@@ -170,11 +175,16 @@ class WaterSmartUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if last_stats and statistic_id in last_stats:
             last_stat = last_stats[statistic_id][0]
             last_timestamp = float(last_stat["start"])
-            running_sum = last_stat.get("sum") if last_stat.get("sum") is not None else 0.0
+            running_sum = (
+                last_stat.get("sum") if last_stat.get("sum") is not None else 0.0
+            )
 
         new_records = [
-            r for r in records
-            if last_timestamp is None or r["read_datetime"] > last_timestamp
+            r
+            for r in records
+            if last_timestamp is None
+            or _from_timestamp(r["read_datetime"]).astimezone(dt.UTC).timestamp()
+            > last_timestamp
         ]
 
         if not new_records:
@@ -186,7 +196,7 @@ class WaterSmartUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):
         for record in new_records:
             gallons = _record_gallons(record)
             running_sum += gallons
-            start = dt.datetime.fromtimestamp(record["read_datetime"], tz=dt.UTC)
+            start = _from_timestamp(record["read_datetime"]).astimezone(dt.UTC)
             stat_data.append(
                 StatisticData(
                     start=start,

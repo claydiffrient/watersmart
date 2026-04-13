@@ -135,9 +135,6 @@ split-on-trailing-comma = false
   "ANN",      # flake8-annotations
   "INP001",   # file {filename} is part of an implicit namespace package. Add an __init__.py
   ]
-"custom_components/watersmart/__init__.py" = [
-  "RUF067",   # HA integration __init__.py intentionally contains setup functions, not just re-exports
-  ]
 "tests/**" = [
   "ANN001",   # missing type annotation for function argument {name}
   "ANN201",   # missing return type annotation for public function
@@ -164,6 +161,7 @@ split-on-trailing-comma = false
   "S320",     # xml_bad_etree
   "S602",     # subprocess_popen_with_shell_equals_true
   "S604",     # any_other_function_with_shell_equals_true
+  "PLC2701",  # private name import from external module (tests need access to internal helpers)
   "SLF001",   # private member accessed: `_schedule_updates_stalled_event_post_update`
   "TRY003",   # avoid specifying long messages outside the exception class
   ]

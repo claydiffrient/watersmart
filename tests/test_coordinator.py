@@ -17,7 +17,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 )
 
 from custom_components.watersmart.const import DOMAIN
-from custom_components.watersmart.coordinator import _to_statistic_slug  # noqa: PLC2701
+from custom_components.watersmart.coordinator import _from_timestamp, _to_statistic_slug
 
 STATISTIC_ID = f"{DOMAIN}:test_hourly_usage"
 
@@ -26,15 +26,30 @@ _T1, _T2, _T3, _T4 = 1718823600, 1718827200, 1718830800, 1718834400
 #   gallons:  7.48       0          7.48       0
 
 
+def _stored_ts(raw_ts: int) -> float:
+    """Convert a raw API timestamp to the UTC epoch the recorder stores.
+
+    The API returns timestamps that represent local time; the coordinator
+    re-interprets them via _from_timestamp before writing to the recorder.
+    """
+    return _from_timestamp(raw_ts).astimezone(dt.UTC).timestamp()
+
+
 @pytest.mark.parametrize(
     ("hostname", "expected_slug"),
     [
-        ("test", "test"),                             # baseline used throughout tests
-        ("mywater.smart.com", "mywater_smart_com"),   # dots → underscores
-        ("MY-UTILITY.COM", "my_utility_com"),         # uppercase lowercased, hyphens → underscores
-        ("double--dash", "double_dash"),              # consecutive specials collapsed
-        ("-leading-trailing-", "leading_trailing"),   # leading/trailing underscores stripped
-        ("123abc", "123abc"),                         # leading digits are valid
+        ("test", "test"),  # baseline used throughout tests
+        ("mywater.smart.com", "mywater_smart_com"),  # dots → underscores
+        (
+            "MY-UTILITY.COM",
+            "my_utility_com",
+        ),  # uppercase lowercased, hyphens → underscores
+        ("double--dash", "double_dash"),  # consecutive specials collapsed
+        (
+            "-leading-trailing-",
+            "leading_trailing",
+        ),  # leading/trailing underscores stripped
+        ("123abc", "123abc"),  # leading digits are valid
     ],
 )
 def test_to_statistic_slug(hostname: str, expected_slug: str) -> None:
@@ -91,25 +106,23 @@ async def test_statistics_full_backfill(
 
         assert len(stat_data) == 4
 
-        assert stat_data[0]["start"] == dt.datetime(2024, 6, 19, 19, 0, tzinfo=dt.UTC)
+        assert stat_data[0]["start"] == dt.datetime(2024, 6, 20, 2, 0, tzinfo=dt.UTC)
         assert stat_data[0]["mean"] == pytest.approx(7.48)
         assert stat_data[0]["sum"] == pytest.approx(7.48)
 
-        assert stat_data[1]["start"] == dt.datetime(2024, 6, 19, 20, 0, tzinfo=dt.UTC)
+        assert stat_data[1]["start"] == dt.datetime(2024, 6, 20, 3, 0, tzinfo=dt.UTC)
         assert stat_data[1]["mean"] == 0
         assert stat_data[1]["sum"] == pytest.approx(7.48)
 
-        assert stat_data[2]["start"] == dt.datetime(2024, 6, 19, 21, 0, tzinfo=dt.UTC)
+        assert stat_data[2]["start"] == dt.datetime(2024, 6, 20, 4, 0, tzinfo=dt.UTC)
         assert stat_data[2]["mean"] == pytest.approx(7.48)
         assert stat_data[2]["sum"] == pytest.approx(14.96)
 
-        assert stat_data[3]["start"] == dt.datetime(2024, 6, 19, 22, 0, tzinfo=dt.UTC)
+        assert stat_data[3]["start"] == dt.datetime(2024, 6, 20, 5, 0, tzinfo=dt.UTC)
         assert stat_data[3]["mean"] == 0
         assert stat_data[3]["sum"] == pytest.approx(14.96)
 
-        total_sensor = hass.states.get(
-            "sensor.watersmart_test_total_hourly_usage"
-        )
+        total_sensor = hass.states.get("sensor.watersmart_test_total_hourly_usage")
         assert total_sensor.state not in {"unknown", "unavailable"}
 
 
@@ -120,7 +133,7 @@ async def test_statistics_incremental_import(
     mock_watersmart_client,
 ):
     """Only records newer than the last stored statistic are imported."""
-    last_stats = {STATISTIC_ID: [{"start": float(_T2), "sum": 7.48}]}
+    last_stats = {STATISTIC_ID: [{"start": _stored_ts(_T2), "sum": 7.48}]}
 
     mock_recorder = MagicMock()
     mock_recorder.async_add_executor_job = AsyncMock(return_value=last_stats)
@@ -142,11 +155,11 @@ async def test_statistics_incremental_import(
         # Only records 3 and 4 (timestamps > _T2) should be imported.
         assert len(stat_data) == 2
 
-        assert stat_data[0]["start"] == dt.datetime(2024, 6, 19, 21, 0, tzinfo=dt.UTC)
+        assert stat_data[0]["start"] == dt.datetime(2024, 6, 20, 4, 0, tzinfo=dt.UTC)
         assert stat_data[0]["mean"] == pytest.approx(7.48)
         assert stat_data[0]["sum"] == pytest.approx(14.96)  # prior 7.48 + 7.48
 
-        assert stat_data[1]["start"] == dt.datetime(2024, 6, 19, 22, 0, tzinfo=dt.UTC)
+        assert stat_data[1]["start"] == dt.datetime(2024, 6, 20, 5, 0, tzinfo=dt.UTC)
         assert stat_data[1]["mean"] == 0
         assert stat_data[1]["sum"] == pytest.approx(14.96)
 
@@ -158,7 +171,7 @@ async def test_statistics_no_new_records(
     mock_watersmart_client,
 ):
     """No statistics are pushed when all records are already stored."""
-    last_stats = {STATISTIC_ID: [{"start": float(_T4), "sum": 14.96}]}
+    last_stats = {STATISTIC_ID: [{"start": _stored_ts(_T4), "sum": 14.96}]}
 
     mock_recorder = MagicMock()
     mock_recorder.async_add_executor_job = AsyncMock(return_value=last_stats)
@@ -184,7 +197,7 @@ async def test_statistics_zero_prior_sum_preserved(
     mock_watersmart_client,
 ):
     """A prior sum of 0.0 is not treated as falsy when resuming the running total."""
-    last_stats = {STATISTIC_ID: [{"start": float(_T2), "sum": 0.0}]}
+    last_stats = {STATISTIC_ID: [{"start": _stored_ts(_T2), "sum": 0.0}]}
 
     mock_recorder = MagicMock()
     mock_recorder.async_add_executor_job = AsyncMock(return_value=last_stats)
@@ -204,8 +217,8 @@ async def test_statistics_zero_prior_sum_preserved(
 
         # Records 3 and 4 imported; running sum starts from 0.0, not a fallback default.
         assert len(stat_data) == 2
-        assert stat_data[0]["sum"] == pytest.approx(7.48)   # 0.0 + 7.48
-        assert stat_data[1]["sum"] == pytest.approx(7.48)   # + 0
+        assert stat_data[0]["sum"] == pytest.approx(7.48)  # 0.0 + 7.48
+        assert stat_data[1]["sum"] == pytest.approx(7.48)  # + 0
 
 
 @pytest.mark.parametrize("error", [HomeAssistantError, KeyError])
@@ -237,9 +250,7 @@ async def test_statistics_recorder_unavailable(
         assert recent_hour is not None
         assert recent_hour.state not in {"unknown", "unavailable"}
 
-        total_sensor = hass.states.get(
-            "sensor.watersmart_test_total_hourly_usage"
-        )
+        total_sensor = hass.states.get("sensor.watersmart_test_total_hourly_usage")
         assert total_sensor.state == "unknown"
 
 
@@ -260,7 +271,12 @@ async def test_statistics_recorder_contains_historical_data(
     # Verify the statistic ID exists and the final running sum is correct.
     last = await recorder_mock.async_add_executor_job(
         functools.partial(
-            get_last_statistics, hass, 1, STATISTIC_ID, convert_units=False, types={"sum"}
+            get_last_statistics,
+            hass,
+            1,
+            STATISTIC_ID,
+            convert_units=False,
+            types={"sum"},
         )
     )
     assert STATISTIC_ID in last
@@ -282,7 +298,11 @@ async def test_statistics_recorder_contains_historical_data(
     assert STATISTIC_ID in all_stats
     rows = all_stats[STATISTIC_ID]
     assert len(rows) == 4
-    assert float(rows[0]["start"]) == pytest.approx(float(_T1))  # earliest record
+    # The stored start is the API timestamp re-interpreted as local time then
+    # converted to UTC, so it differs from the raw epoch by the local UTC offset.
+    assert float(rows[0]["start"]) == pytest.approx(
+        1718848800.0
+    )  # _T1 adjusted for US/Pacific
 
 
 async def test_total_usage_sensor_selectable_in_energy_dashboard(
@@ -327,7 +347,10 @@ async def test_statistics_incremental_append_to_recorder(
     # Simulate a new API record appearing since the last refresh.
     original_data = mock_watersmart_client.async_get_hourly_data.return_value
     new_record = {"read_datetime": t5, "gallons": 5.0, "flags": None, "leak_gallons": 0}
-    mock_watersmart_client.async_get_hourly_data.return_value = [*original_data, new_record]
+    mock_watersmart_client.async_get_hourly_data.return_value = [
+        *original_data,
+        new_record,
+    ]
 
     # Trigger a second coordinator refresh.
     coordinator = hass.data[DOMAIN][mock_config_entry.entry_id].coordinator
@@ -354,7 +377,12 @@ async def test_statistics_incremental_append_to_recorder(
     # The final running sum should be 14.96 + 5.0 = 19.96.
     last = await recorder_mock.async_add_executor_job(
         functools.partial(
-            get_last_statistics, hass, 1, STATISTIC_ID, convert_units=False, types={"sum"}
+            get_last_statistics,
+            hass,
+            1,
+            STATISTIC_ID,
+            convert_units=False,
+            types={"sum"},
         )
     )
     assert last[STATISTIC_ID][0]["sum"] == pytest.approx(19.96)
@@ -384,7 +412,5 @@ async def test_statistics_import_failure_is_nonfatal(
         assert recent_hour is not None
         assert recent_hour.state not in {"unknown", "unavailable"}
 
-        total_sensor = hass.states.get(
-            "sensor.watersmart_test_total_hourly_usage"
-        )
+        total_sensor = hass.states.get("sensor.watersmart_test_total_hourly_usage")
         assert total_sensor.state == "unknown"
